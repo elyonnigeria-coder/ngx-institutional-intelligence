@@ -1,0 +1,120 @@
+project:
+  name: NGX Institutional Intelligence Premium
+  market: NGX
+  currency: NGN
+  mode: signals_only
+  automated_trading: false
+
+universe:
+  scope: all_listed_equities
+  include_illiquid_stocks: true
+  exclude_suspended_stocks_from_executable_signals: true
+
+holding_period:
+  unit: NGX_trading_sessions
+  default_sessions: 8
+  allowed_presets: [3, 5, 8, 10, 15, 20]
+  allow_custom: true
+  minimum_sessions: 1
+  maximum_sessions: 60
+  start_counting: actual_entry_execution
+  exit_target: selected_session_maturity
+  use_official_trading_calendar: true
+
+categories:
+  - id: blue_chips
+    name: Blue Chips
+    description: Established large companies
+  - id: growth
+    name: Growth Stocks
+    description: Companies with measurable growth potential
+  - id: dividend
+    name: Dividend Stocks
+    description: Companies with verifiable dividend history
+  - id: small_mid_caps
+    name: Small and Mid Caps
+    description: Small and medium market capitalization companies
+  - id: high_risk
+    name: High-Risk Explosive Opportunities
+    description: High volatility and speculative opportunities
+    warning_required: true
+    separate_risk_label: true
+    included_in_general_ranking: true
+    guaranteed_return: false
+
+liquidity:
+  classification:
+    - high
+    - intermediate
+    - low
+  classification_method: relative_market_metrics
+  metrics:
+    - average_daily_volume
+    - average_daily_traded_value
+    - trading_frequency
+    - bid_ask_spread_when_available
+    - execution_feasibility
+  thresholds: require_historical_calibration
+  low_liquidity_warning: true
+  reject_unexecutable_signals: true
+
+sorting_columns:
+  - category
+  - liquidity
+  - volume_and_activity
+  - momentum
+  - estimated_net_return
+  - probability_of_positive_return
+  - risk
+  - holding_period_sessions
+
+ranking:
+  primary_metric: estimated_net_return_after_costs
+  secondary_metrics:
+    - probability_of_positive_return
+    - execution_feasibility
+    - downside_risk
+  maximum_results: 10
+  allow_fewer_than_maximum: true
+  no_qualifying_signal: NO QUALIFYING OPPORTUNITY
+
+prediction:
+  forecast_entry_price: true
+  forecast_exit_price: true
+  forecast_net_return: true
+  forecast_probability: true
+  forecast_downside_risk: true
+  include_fees_and_slippage: true
+  calibrate_probability_on_historical_results: true
+
+risk:
+  capital_preservation_priority: true
+  high_risk_category_warning: true
+  no_automatic_orders: true
+  no_guaranteed_profit_claims: true
+  reject_incomplete_data: true
+  reject_unexecutable_signals: true
+  require_out_of_sample_validation: true
+
+engines:
+  - qlib
+  - kronos
+  - timesfm
+  - tradingagents
+  - finrl
+  require_operational_verification: true
+  never_claim_uninstalled_engine_is_running: true
+
+data:
+  source_policy: public_free_verifiable
+  currency: NGN
+  never_invent_missing_prices: true
+  record_source_and_timestamp: true
+  document_data_gaps: true
+
+interface:
+  show_eight_sorting_columns: true
+  show_seven_company_details: true
+  customizable_holding_period: true
+  show_liquidity_classification: true
+  show_high_risk_warning: true
