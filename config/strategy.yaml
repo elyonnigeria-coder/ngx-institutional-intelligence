@@ -25,15 +25,19 @@ categories:
   - id: blue_chips
     name: Blue Chips
     description: Established large companies
+
   - id: growth
     name: Growth Stocks
     description: Companies with measurable growth potential
+
   - id: dividend
     name: Dividend Stocks
     description: Companies with verifiable dividend history
+
   - id: small_mid_caps
     name: Small and Mid Caps
     description: Small and medium market capitalization companies
+
   - id: high_risk
     name: High-Risk Explosive Opportunities
     description: High volatility and speculative opportunities
@@ -76,7 +80,7 @@ ranking:
     - downside_risk
   maximum_results: 10
   allow_fewer_than_maximum: true
-  no_qualifying_signal: NO QUALIFYING OPPORTUNITY
+  no_qualifying_signal: "NO QUALIFYING OPPORTUNITY"
 
 prediction:
   forecast_entry_price: true
@@ -97,11 +101,12 @@ risk:
   require_out_of_sample_validation: true
 
 engines:
-  - qlib
-  - kronos
-  - timesfm
-  - tradingagents
-  - finrl
+  selected:
+    - qlib
+    - kronos
+    - timesfm
+    - tradingagents
+    - finrl
   require_operational_verification: true
   never_claim_uninstalled_engine_is_running: true
 
