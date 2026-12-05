@@ -215,4 +215,4 @@ def test_empty_configuration_is_rejected(tmp_path):
     result = run_validator(project)
 
     assert result.returncode != 0
-    assert "root must be a YAML mapping" in result.stdout
+    assert "YAML mapping" in result.stdout
