@@ -1,0 +1,657 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/elyonnigeria-coder/ngx-institutional-intelligence/blob/main/data/schemas/market_record.schema.json",
+  "title": "NGX Institutional Intelligence - Canonical Market Record",
+  "description": "Strict canonical schema for normalized Nigerian Exchange daily equity market observations.",
+  "type": "object",
+  "additionalProperties": false,
+
+  "required": [
+    "schema_version",
+    "record_id",
+    "security",
+    "market",
+    "trading_session",
+    "raw_prices",
+    "volume",
+    "provenance",
+    "quality"
+  ],
+
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0.0"
+    },
+
+    "record_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Deterministic unique identifier for one security and one trading date."
+    },
+
+    "security": {
+      "$ref": "#/$defs/security"
+    },
+
+    "market": {
+      "$ref": "#/$defs/market"
+    },
+
+    "trading_session": {
+      "$ref": "#/$defs/tradingSession"
+    },
+
+    "raw_prices": {
+      "$ref": "#/$defs/rawPrices"
+    },
+
+    "adjusted_prices": {
+      "$ref": "#/$defs/adjustedPrices"
+    },
+
+    "volume": {
+      "$ref": "#/$defs/volume"
+    },
+
+    "corporate_actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/corporateAction"
+      },
+      "uniqueItems": true
+    },
+
+    "liquidity": {
+      "$ref": "#/$defs/liquidity"
+    },
+
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    },
+
+    "quality": {
+      "$ref": "#/$defs/quality"
+    }
+  },
+
+  "$defs": {
+    "nullablePrice": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Non-negative NGN price, or null when unavailable."
+    },
+
+    "nullableNonNegativeNumber": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+
+    "nullableNonNegativeInteger": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ticker",
+        "exchange",
+        "listing_status"
+      ],
+      "properties": {
+        "ticker": {
+          "type": "string",
+          "pattern": "^[A-Z0-9._-]{1,30}$"
+        },
+
+        "company_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 200
+        },
+
+        "isin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{2}[A-Z0-9]{10}$"
+        },
+
+        "exchange": {
+          "type": "string",
+          "const": "NGX"
+        },
+
+        "sector": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100
+        },
+
+        "listing_status": {
+          "type": "string",
+          "enum": [
+            "listed",
+            "suspended",
+            "delisted",
+            "unknown"
+          ]
+        },
+
+        "security_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "equity",
+            "preference_share",
+            "other",
+            null
+          ]
+        }
+      }
+    },
+
+    "market": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "currency",
+        "timezone"
+      ],
+      "properties": {
+        "currency": {
+          "type": "string",
+          "const": "NGN"
+        },
+
+        "timezone": {
+          "type": "string",
+          "const": "Africa/Lagos"
+        },
+
+        "market_code": {
+          "type": "string",
+          "const": "NGX"
+        }
+      }
+    },
+
+    "tradingSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trade_date",
+        "session_status"
+      ],
+      "properties": {
+        "trade_date": {
+          "type": "string",
+          "format": "date"
+        },
+
+        "session_status": {
+          "type": "string",
+          "enum": [
+            "traded",
+            "no_trade",
+            "suspended",
+            "unknown"
+          ]
+        },
+
+        "official_calendar_verified": {
+          "type": "boolean"
+        },
+
+        "session_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+
+    "rawPrices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "open",
+        "high",
+        "low",
+        "close",
+        "previous_close"
+      ],
+      "properties": {
+        "open": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "high": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "low": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "close": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "previous_close": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "price_basis": {
+          "type": "string",
+          "const": "unadjusted"
+        }
+      }
+    },
+
+    "adjustedPrices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adjustment_basis",
+        "adjustment_status"
+      ],
+      "properties": {
+        "open": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "high": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "low": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "close": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "adjustment_basis": {
+          "type": "string",
+          "enum": [
+            "split_adjusted",
+            "dividend_adjusted",
+            "total_return_adjusted"
+          ]
+        },
+
+        "adjustment_status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "partially_verified",
+            "unavailable",
+            "rejected"
+          ]
+        },
+
+        "methodology_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+
+        "calculated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+
+    "volume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shares_traded",
+        "trades_count",
+        "traded_value"
+      ],
+      "properties": {
+        "shares_traded": {
+          "$ref": "#/$defs/nullableNonNegativeInteger"
+        },
+
+        "trades_count": {
+          "$ref": "#/$defs/nullableNonNegativeInteger"
+        },
+
+        "traded_value": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "volume_unit": {
+          "type": "string",
+          "const": "shares"
+        },
+
+        "value_currency": {
+          "type": "string",
+          "const": "NGN"
+        }
+      }
+    },
+
+    "corporateAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_type",
+        "verification_status"
+      ],
+      "properties": {
+        "event_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+
+        "event_type": {
+          "type": "string",
+          "enum": [
+            "cash_dividend",
+            "special_dividend",
+            "stock_split",
+            "bonus_issue",
+            "rights_issue",
+            "merger",
+            "acquisition",
+            "delisting",
+            "other"
+          ]
+        },
+
+        "announcement_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+
+        "effective_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+
+        "verification_status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "partially_verified",
+            "unverified",
+            "rejected"
+          ]
+        },
+
+        "source_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+
+    "liquidity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "classification",
+        "classification_status"
+      ],
+      "properties": {
+        "classification": {
+          "type": "string",
+          "enum": [
+            "high",
+            "intermediate",
+            "low",
+            "unknown"
+          ]
+        },
+
+        "classification_status": {
+          "type": "string",
+          "enum": [
+            "calibrated",
+            "provisional",
+            "unavailable"
+          ]
+        },
+
+        "average_daily_volume": {
+          "$ref": "#/$defs/nullableNonNegativeNumber"
+        },
+
+        "average_daily_traded_value": {
+          "$ref": "#/$defs/nullablePrice"
+        },
+
+        "bid_ask_spread": {
+          "$ref": "#/$defs/nullableNonNegativeNumber"
+        },
+
+        "measurement_window_sessions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "retrieved_at",
+        "collection_method",
+        "verification_status",
+        "import_id"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+
+        "source_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        },
+
+        "retrieved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+
+        "published_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+
+        "collection_method": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "authorized_download",
+            "authorized_api",
+            "approved_import"
+          ]
+        },
+
+        "verification_status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "partially_verified",
+            "missing",
+            "rejected"
+          ]
+        },
+
+        "original_record_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+
+        "import_id": {
+          "type": "string",
+          "minLength": 1
+        },
+
+        "source_schema_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+
+        "content_hash_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-fA-F0-9]{64}$"
+        }
+      }
+    },
+
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "validation_flags",
+        "missing_fields"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "partially_verified",
+            "missing",
+            "rejected"
+          ]
+        },
+
+        "validation_flags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "missing_open",
+              "missing_high",
+              "missing_low",
+              "missing_close",
+              "missing_previous_close",
+              "missing_volume",
+              "missing_trades_count",
+              "missing_traded_value",
+              "duplicate_record",
+              "ohlc_inconsistency",
+              "source_conflict",
+              "unverified_source",
+              "corporate_action_pending",
+              "suspension_detected",
+              "unusual_price_movement",
+              "timestamp_issue",
+              "calendar_unverified",
+              "adjustment_unverified",
+              "liquidity_unverified"
+            ]
+          }
+        },
+
+        "missing_fields": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "open",
+              "high",
+              "low",
+              "close",
+              "previous_close",
+              "shares_traded",
+              "trades_count",
+              "traded_value",
+              "company_name",
+              "isin",
+              "sector",
+              "corporate_actions",
+              "liquidity"
+            ]
+          }
+        },
+
+        "validated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+
+        "validator_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+    }
+    
