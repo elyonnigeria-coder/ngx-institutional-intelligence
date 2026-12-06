@@ -4,10 +4,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import stat
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -18,14 +21,46 @@ DEFAULT_REGISTRY = ROOT / "data" / "sources.yaml"
 DEFAULT_SCHEMA = ROOT / "data" / "schemas" / "market_record.schema.json"
 
 MAX_INPUT_BYTES = 10 * 1024 * 1024
-VALIDATOR_VERSION = "1.2.0"
+READ_CHUNK_SIZE = 64 * 1024
+VALIDATOR_VERSION = "1.3.0"
 FUTURE_TIMESTAMP_TOLERANCE = timedelta(minutes=5)
+MARKET_TIMEZONE = ZoneInfo("Africa/Lagos")
 
 ALLOWED_COLLECTION_METHODS = {
     "manual",
     "authorized_download",
     "authorized_api",
     "approved_import",
+}
+
+ALLOWED_VERIFICATION_STATUSES = {
+    "pending",
+    "verified",
+    "partially_verified",
+    "rejected",
+    "expired",
+}
+
+ALLOWED_PERMISSION_STATUSES = {
+    "pending_verification",
+    "approved",
+    "prohibited",
+    "unknown",
+}
+
+ALLOWED_AUTHORIZATION_STATUSES = {
+    "pending_verification",
+    "approved",
+    "prohibited",
+    "unknown",
+}
+
+ALLOWED_ACCESS_STATUSES = {
+    "available",
+    "available_on_request",
+    "pending_verification",
+    "unavailable",
+    "unknown",
 }
 
 
@@ -79,20 +114,78 @@ def reject_json_constant(value):
     raise ValidationFailure(f"Invalid JSON numeric constant: {value}")
 
 
-def read_limited(path: Path) -> bytes:
-    try:
-        if not path.is_file():
-            raise ValidationFailure(f"File does not exist: {path}")
+def market_now() -> datetime:
+    return datetime.now(MARKET_TIMEZONE)
 
-        if path.stat().st_size > MAX_INPUT_BYTES:
+
+def market_today() -> date:
+    return market_now().date()
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def read_limited(path: Path) -> bytes:
+    """
+    Read a regular file through one opened descriptor.
+
+    The size limit is enforced against the opened file and while reading,
+    avoiding a separate stat-then-read path race.
+    """
+    flags = os.O_RDONLY
+
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+
+    descriptor = None
+
+    try:
+        descriptor = os.open(path, flags)
+        metadata = os.fstat(descriptor)
+
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValidationFailure(
+                f"Input is not a regular file: {path}"
+            )
+
+        if metadata.st_size > MAX_INPUT_BYTES:
             raise ValidationFailure(
                 f"File exceeds the {MAX_INPUT_BYTES}-byte limit: {path}"
             )
 
-        return path.read_bytes()
+        chunks = []
+        total = 0
 
+        while True:
+            chunk = os.read(descriptor, READ_CHUNK_SIZE)
+
+            if not chunk:
+                break
+
+            total += len(chunk)
+
+            if total > MAX_INPUT_BYTES:
+                raise ValidationFailure(
+                    f"File exceeds the {MAX_INPUT_BYTES}-byte limit: {path}"
+                )
+
+            chunks.append(chunk)
+
+        return b"".join(chunks)
+
+    except ValidationFailure:
+        raise
     except OSError as exc:
-        raise ValidationFailure(f"Cannot read {path}: {exc}") from exc
+        raise ValidationFailure(
+            f"Cannot safely read {path}: {exc}"
+        ) from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def load_yaml(path: Path) -> dict:
@@ -104,7 +197,9 @@ def load_yaml(path: Path) -> dict:
             Loader=StrictYamlLoader,
         )
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise ValidationFailure(f"Invalid YAML in {path}: {exc}") from exc
+        raise ValidationFailure(
+            f"Invalid YAML in {path}: {exc}"
+        ) from exc
 
     if not isinstance(value, dict):
         raise ValidationFailure("YAML root must be a mapping")
@@ -122,7 +217,9 @@ def load_json(path: Path) -> dict:
             parse_constant=reject_json_constant,
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValidationFailure(f"Invalid JSON in {path}: {exc}") from exc
+        raise ValidationFailure(
+            f"Invalid JSON in {path}: {exc}"
+        ) from exc
 
     if not isinstance(value, dict):
         raise ValidationFailure("JSON root must be an object")
@@ -140,6 +237,32 @@ def nonempty_string(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def valid_number(value, *, strictly_positive=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+
+    try:
+        if not math.isfinite(value):
+            return False
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+    if strictly_positive:
+        return value > 0
+
+    return value >= 0
+
+
+def valid_integer(value, *, strictly_positive=False):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return False
+
+    if strictly_positive:
+        return value > 0
+
+    return value >= 0
+
+
 def parse_date(value):
     if not isinstance(value, str):
         return None
@@ -149,7 +272,6 @@ def parse_date(value):
     except ValueError:
         return None
 
-    # Require canonical ISO date representation.
     if parsed.isoformat() != value:
         return None
 
@@ -160,18 +282,71 @@ def parse_datetime(value):
     if not isinstance(value, str):
         return None
 
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(normalized)
     except ValueError:
         return None
 
-    if parsed.tzinfo is None:
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
         return None
 
     return parsed.astimezone(timezone.utc)
 
 
+def normalized_host(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+
+    host = value.strip().lower().rstrip(".")
+
+    if not host or "/" in host or ":" in host or "@" in host:
+        return None
+
+    return host
+
+
+def parse_https_url(value):
+    if not nonempty_string(value):
+        return None
+
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+
+    if "\\" in value:
+        return None
+
+    try:
+        parsed = urlparse(value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+
+    if parsed.scheme.lower() != "https":
+        return None
+
+    if not hostname or parsed.username is not None or parsed.password is not None:
+        return None
+
+    if port not in (None, 443):
+        return None
+
+    if parsed.fragment:
+        return None
+
+    host = normalized_host(hostname)
+
+    if host is None:
+        return None
+
+    return parsed, host
+
+
 def validate_registry(registry: dict):
+    require_mapping(registry, "registry")
+
     if registry.get("schema_version") != "4.0.0":
         raise ValidationFailure("Unsupported registry schema_version")
 
@@ -200,11 +375,7 @@ def validate_registry(registry: dict):
         "revalidation_required_after_days"
     )
 
-    if (
-        isinstance(revalidation_days, bool)
-        or not isinstance(revalidation_days, int)
-        or revalidation_days < 1
-    ):
+    if not valid_integer(revalidation_days, strictly_positive=True):
         raise ValidationFailure(
             "Invalid source verification revalidation period"
         )
@@ -212,7 +383,9 @@ def validate_registry(registry: dict):
     sources = registry.get("sources")
 
     if not isinstance(sources, list) or not sources:
-        raise ValidationFailure("Registry sources must be a non-empty list")
+        raise ValidationFailure(
+            "Registry sources must be a non-empty list"
+        )
 
     indexed = {}
 
@@ -228,50 +401,45 @@ def validate_registry(registry: dict):
             )
 
         if source_id in indexed:
-            raise ValidationFailure(f"Duplicate source id: {source_id}")
+            raise ValidationFailure(
+                f"Duplicate source id: {source_id}"
+            )
 
         if not nonempty_string(source.get("name")):
-            raise ValidationFailure(f"{source_id}: missing source name")
-
-        source_url = source.get("url")
-
-        if not nonempty_string(source_url):
-            raise ValidationFailure(f"{source_id}: missing source URL")
-
-        parsed = urlparse(source_url)
-
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-        ):
             raise ValidationFailure(
-                f"{source_id}: source URL must be HTTPS without credentials"
+                f"{source_id}: missing source name"
             )
+
+        parsed_url = parse_https_url(source.get("url"))
+
+        if parsed_url is None:
+            raise ValidationFailure(
+                f"{source_id}: source URL must be HTTPS without "
+                "credentials, fragments or non-standard ports"
+            )
+
+        _, canonical_host = parsed_url
 
         allowed_hosts = source.get("allowed_url_hosts")
 
         if (
             not isinstance(allowed_hosts, list)
             or not allowed_hosts
-            or not all(nonempty_string(host) for host in allowed_hosts)
+            or not all(normalized_host(host) for host in allowed_hosts)
         ):
             raise ValidationFailure(
                 f"{source_id}: invalid allowed_url_hosts"
             )
 
         normalized_hosts = {
-            host.lower().rstrip(".")
-            for host in allowed_hosts
+            normalized_host(host) for host in allowed_hosts
         }
 
-        if parsed.hostname.lower().rstrip(".") not in normalized_hosts:
+        if canonical_host not in normalized_hosts:
             raise ValidationFailure(
                 f"{source_id}: canonical URL host is not allowlisted"
             )
 
-        # Check structural integrity of sections used by eligibility rules.
         for section in (
             "access",
             "collection",
@@ -283,41 +451,90 @@ def validate_registry(registry: dict):
                 f"{source_id}.{section}",
             )
 
+        access = source["access"]
+        collection = source["collection"]
+        permissions = source["permissions"]
+        verification = source["verification"]
+
+        access_status = access.get("status")
+        if (
+            not isinstance(access_status, str)
+            or access_status not in ALLOWED_ACCESS_STATUSES
+        ):
+            raise ValidationFailure(
+                f"{source_id}: invalid access.status"
+            )
+
+        authorization_status = collection.get("authorization_status")
+        if (
+            not isinstance(authorization_status, str)
+            or authorization_status not in ALLOWED_AUTHORIZATION_STATUSES
+        ):
+            raise ValidationFailure(
+                f"{source_id}: invalid collection.authorization_status"
+            )
+
+        for permission_name in (
+            "access",
+            "automated_collection",
+            "redistribution",
+        ):
+            permission_status = permissions.get(permission_name)
+
+            if (
+                not isinstance(permission_status, str)
+                or permission_status not in ALLOWED_PERMISSION_STATUSES
+            ):
+                raise ValidationFailure(
+                    f"{source_id}: invalid permissions.{permission_name}"
+                )
+
+        verification_status = verification.get("status")
+        if (
+            not isinstance(verification_status, str)
+            or verification_status not in ALLOWED_VERIFICATION_STATUSES
+        ):
+            raise ValidationFailure(
+                f"{source_id}: invalid verification.status"
+            )
+
+        production_approved = source.get("production_approved")
+
+        if not isinstance(production_approved, bool):
+            raise ValidationFailure(
+                f"{source_id}: production_approved must be boolean"
+            )
+
         indexed[source_id] = source
 
     return indexed, revalidation_days
 
 
 def validate_source_url(record_url, source):
-    if not nonempty_string(record_url):
+    parsed_result = parse_https_url(record_url)
+
+    if parsed_result is None:
         return False
 
-    try:
-        parsed = urlparse(record_url)
-        hostname = parsed.hostname
-    except ValueError:
+    _, hostname = parsed_result
+
+    allowed_hosts = source.get("allowed_url_hosts", [])
+
+    if not isinstance(allowed_hosts, list):
         return False
 
-    if (
-        parsed.scheme != "https"
-        or not hostname
-        or parsed.username
-        or parsed.password
-    ):
-        return False
-
-    allowed_hosts = {
-        host.lower().rstrip(".")
-        for host in source.get("allowed_url_hosts", [])
-        if isinstance(host, str)
+    normalized_hosts = {
+        normalized_host(host)
+        for host in allowed_hosts
+        if normalized_host(host) is not None
     }
 
-    return hostname.lower().rstrip(".") in allowed_hosts
+    return hostname in normalized_hosts
 
 
 def source_production_eligibility(
     source: dict,
-    collection_method: str,
+    collection_method,
     today: date,
     revalidation_days: int,
 ):
@@ -360,8 +577,7 @@ def source_production_eligibility(
     ):
         reasons.append("verification_evidence_missing")
 
-    # access.status is an access classification/status field, not a legal
-    # permission grant. Legal permission is checked below.
+    # access.status is an access classification, not a legal permission.
     if permissions.get("access") != "approved":
         reasons.append("access_permission_not_approved")
 
@@ -380,12 +596,80 @@ def source_production_eligibility(
 
     if collection_method != "manual":
         if permissions.get("automated_collection") != "approved":
-            reasons.append("automated_collection_permission_not_approved")
+            reasons.append(
+                "automated_collection_permission_not_approved"
+            )
 
     if source.get("production_approved") is not True:
         reasons.append("source_not_approved_for_production")
 
     return not reasons, reasons
+
+
+def validate_price_group(prices, prefix, errors, *, require_positive):
+    names = ("open", "high", "low", "close")
+    values = {}
+
+    for name in names:
+        value = prices.get(name)
+
+        if value is None:
+            if require_positive:
+                errors.append(f"missing_{prefix}{name}")
+            continue
+
+        if not valid_number(value, strictly_positive=require_positive):
+            errors.append(f"invalid_{prefix}{name}")
+            continue
+
+        values[name] = float(value)
+
+    if all(name in values for name in names):
+        if values["high"] < max(
+            values["open"],
+            values["low"],
+            values["close"],
+        ):
+            errors.append(f"{prefix}ohlc_high_inconsistency")
+
+        if values["low"] > min(
+            values["open"],
+            values["high"],
+            values["close"],
+        ):
+            errors.append(f"{prefix}ohlc_low_inconsistency")
+
+    return values
+
+
+def validate_adjusted_prices(adjusted, reasons):
+    if adjusted.get("adjustment_status") != "verified":
+        reasons.append("adjusted_prices_not_verified")
+        return
+
+    values = validate_price_group(
+        adjusted,
+        "adjusted_",
+        reasons,
+        require_positive=True,
+    )
+
+    for field in (
+        "methodology_reference",
+        "source_series_reference",
+    ):
+        if not nonempty_string(adjusted.get(field)):
+            reasons.append(f"adjusted_{field}_missing")
+
+    calculated_at = parse_datetime(adjusted.get("calculated_at"))
+
+    if calculated_at is None:
+        reasons.append("adjusted_calculated_at_invalid")
+
+    # The schema requires all four values for verified adjusted prices.
+    # This explicit check also protects callers that bypass schema validation.
+    if len(values) != 4:
+        reasons.append("adjusted_prices_incomplete")
 
 
 def validate_business_rules(record, sources):
@@ -396,6 +680,7 @@ def validate_business_rules(record, sources):
     prices = record["raw_prices"]
     volume = record["volume"]
     provenance = record["provenance"]
+    market = record["market"]
 
     source_id = provenance.get("source_id")
 
@@ -410,8 +695,8 @@ def validate_business_rules(record, sources):
     if provenance.get("schema_version") != record.get("schema_version"):
         errors.append("provenance_schema_version_mismatch")
 
-    # The registry declares published_at as required metadata.
-    # The schema permits null, so the key must exist but may be null.
+    # Registry provenance policy requires this metadata key.
+    # A null value remains allowed by the canonical schema.
     if "published_at" not in provenance:
         errors.append("published_at_metadata_missing")
 
@@ -423,9 +708,7 @@ def validate_business_rules(record, sources):
     elif trade_date != provenance_date:
         errors.append("trade_date_mismatch")
 
-    today = datetime.now(timezone.utc).date()
-
-    if trade_date is not None and trade_date > today:
+    if trade_date is not None and trade_date > market_today():
         errors.append("trade_date_in_future")
 
     retrieved_at = parse_datetime(provenance.get("retrieved_at"))
@@ -433,7 +716,7 @@ def validate_business_rules(record, sources):
     if retrieved_at is None:
         errors.append("retrieved_at_missing_timezone_or_invalid")
     else:
-        now = datetime.now(timezone.utc)
+        now = utc_now()
 
         if retrieved_at > now + FUTURE_TIMESTAMP_TOLERANCE:
             errors.append("retrieval_timestamp_in_future")
@@ -444,19 +727,22 @@ def validate_business_rules(record, sources):
             published_at = parse_datetime(published_value)
 
             if published_at is None:
-                errors.append("published_at_invalid_or_timezone_missing")
+                errors.append(
+                    "published_at_invalid_or_timezone_missing"
+                )
             elif published_at > retrieved_at:
                 errors.append("publication_after_retrieval")
 
     collection_method = provenance.get("collection_method")
 
-    if collection_method not in ALLOWED_COLLECTION_METHODS:
+    if (
+        not isinstance(collection_method, str)
+        or collection_method not in ALLOWED_COLLECTION_METHODS
+    ):
         errors.append("invalid_collection_method")
 
     if security.get("exchange") != "NGX":
         errors.append("wrong_exchange")
-
-    market = record["market"]
 
     if market.get("currency") != "NGN":
         errors.append("wrong_market_currency")
@@ -467,48 +753,40 @@ def validate_business_rules(record, sources):
     status = session.get("session_status")
     listing_status = security.get("listing_status")
 
-    values = {}
-
-    for name in ("open", "high", "low", "close", "previous_close"):
-        value = prices.get(name)
-
-        if value is None:
-            continue
-
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or value < 0
-        ):
-            errors.append(f"invalid_{name}_price")
-        else:
-            values[name] = float(value)
+    if status == "unknown":
+        errors.append("unknown_trading_session_status")
 
     if status == "traded":
+        if session.get("official_calendar_verified") is not True:
+            errors.append("official_calendar_not_verified")
+
+        if not nonempty_string(session.get("session_reference")):
+            errors.append("official_session_reference_missing")
+
+        validate_price_group(
+            prices,
+            "",
+            errors,
+            require_positive=True,
+        )
+
+    elif status in ("no_trade", "suspended"):
         for name in ("open", "high", "low", "close"):
-            if prices.get(name) is None:
-                errors.append(f"missing_{name}_for_traded_session")
+            value = prices.get(name)
 
-        if all(name in values for name in ("open", "high", "low", "close")):
-            if values["high"] < max(
-                values["open"],
-                values["low"],
-                values["close"],
-            ):
-                errors.append("ohlc_high_inconsistency")
+            if value is not None:
+                errors.append(
+                    f"{name}_present_for_non_trading_session"
+                )
 
-            if values["low"] > min(
-                values["open"],
-                values["high"],
-                values["close"],
-            ):
-                errors.append("ohlc_low_inconsistency")
+    # previous_close is historical context, not a current-session OHLC value.
+    previous_close = prices.get("previous_close")
 
-    if status in ("no_trade", "suspended"):
-        for name in ("open", "high", "low", "close"):
-            if prices.get(name) is not None:
-                errors.append(f"{name}_present_for_non_trading_session")
+    if previous_close is not None and not valid_number(
+        previous_close,
+        strictly_positive=True,
+    ):
+        errors.append("invalid_previous_close_price")
 
     if status == "suspended" and listing_status != "suspended":
         errors.append("suspension_status_mismatch")
@@ -523,21 +801,24 @@ def validate_business_rules(record, sources):
     trades = volume.get("trades_count")
     traded_value = volume.get("traded_value")
 
-    for name, value in (
-        ("shares_traded", shares),
-        ("trades_count", trades),
-        ("traded_value", traded_value),
-    ):
-        if value is None:
-            continue
+    if shares is not None and not valid_integer(shares):
+        errors.append("invalid_shares_traded")
 
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or value < 0
-        ):
-            errors.append(f"invalid_{name}")
+    if trades is not None and not valid_integer(trades):
+        errors.append("invalid_trades_count")
+
+    if traded_value is not None and not valid_number(traded_value):
+        errors.append("invalid_traded_value")
+
+    if status == "traded":
+        if not valid_integer(shares, strictly_positive=True):
+            errors.append("traded_session_requires_positive_volume")
+
+        if not valid_integer(trades, strictly_positive=True):
+            errors.append("traded_session_requires_positive_trade_count")
+
+        if not valid_number(traded_value, strictly_positive=True):
+            errors.append("traded_session_requires_positive_traded_value")
 
     if status == "no_trade":
         if shares not in (None, 0):
@@ -548,6 +829,16 @@ def validate_business_rules(record, sources):
 
         if traded_value not in (None, 0):
             errors.append("traded_value_present_for_no_trade_session")
+
+    if status == "suspended":
+        if shares not in (None, 0):
+            errors.append("volume_present_for_suspended_session")
+
+        if trades not in (None, 0):
+            errors.append("trades_present_for_suspended_session")
+
+        if traded_value not in (None, 0):
+            errors.append("traded_value_present_for_suspended_session")
 
     if shares == 0 and trades not in (None, 0):
         errors.append("trades_conflict_with_zero_volume")
@@ -594,7 +885,6 @@ def validate_record(record, schema, sources, revalidation_days):
     provenance = record["provenance"]
     source_id = provenance.get("source_id")
 
-    # Unknown source must produce a controlled failure, never a KeyError.
     if not isinstance(source_id, str) or source_id not in sources:
         return {
             "valid": False,
@@ -609,12 +899,10 @@ def validate_record(record, schema, sources, revalidation_days):
     source = sources[source_id]
     collection_method = provenance.get("collection_method")
 
-    # Research validity and production authorization are separate:
-    # an unapproved method does not erase an otherwise valid observation.
-    eligible, reasons = source_production_eligibility(
+    _, reasons = source_production_eligibility(
         source=source,
         collection_method=collection_method,
-        today=datetime.now(timezone.utc).date(),
+        today=market_today(),
         revalidation_days=revalidation_days,
     )
 
@@ -643,14 +931,7 @@ def validate_record(record, schema, sources, revalidation_days):
     adjusted = record.get("adjusted_prices")
 
     if adjusted is not None:
-        if adjusted["adjustment_status"] != "verified":
-            reasons.append("adjusted_prices_not_verified")
-
-        if any(
-            adjusted.get(field) is None
-            for field in ("open", "high", "low", "close")
-        ):
-            reasons.append("adjusted_prices_incomplete")
+        validate_adjusted_prices(adjusted, reasons)
 
     liquidity = record.get("liquidity")
 
@@ -680,15 +961,12 @@ def validate_record(record, schema, sources, revalidation_days):
     ):
         reasons.append("corporate_action_not_verified")
 
-    if errors:
-        eligible = False
-
-    if reasons:
-        eligible = False
+    # Any data-integrity error blocks production eligibility.
+    production_eligible = not errors and not reasons
 
     return {
         "valid": not errors,
-        "production_eligible": eligible,
+        "production_eligible": production_eligible,
         "errors": sorted(set(errors)),
         "eligibility_reasons": sorted(set(reasons)),
         "validator_version": VALIDATOR_VERSION,
@@ -737,7 +1015,10 @@ def main():
         print(json.dumps(result, indent=2, sort_keys=True))
 
         if not result["valid"]:
-            print("MARKET RECORD VALIDATION FAILED.", file=sys.stderr)
+            print(
+                "MARKET RECORD VALIDATION FAILED.",
+                file=sys.stderr,
+            )
             return 1
 
         if not result["production_eligible"]:
