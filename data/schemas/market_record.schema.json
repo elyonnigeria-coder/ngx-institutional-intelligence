@@ -1,9 +1,9 @@
 
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/elyonnigeria-coder/ngx-institutional-intelligence/blob/main/data/schemas/market_record.schema.json",
+  "$id": "https://ngx-institutional-intelligence.example/schemas/market_record-4.0.0.json",
   "title": "NGX Institutional Intelligence - Canonical Market Record",
-  "description": "Strict canonical schema for normalized Nigerian Exchange daily equity market observations.",
+  "description": "Canonical NGX daily equity market record. Security listing status refers to the trade date, not the current date.",
   "type": "object",
   "additionalProperties": false,
 
@@ -22,14 +22,14 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "2.0.0"
+      "const": "4.0.0"
     },
 
     "record_id": {
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "Deterministic unique identifier for one security and one trading date."
+      "description": "Deterministic identifier for one security, exchange and trading date. Global uniqueness must be checked by the dataset validator."
     },
 
     "security": {
@@ -60,8 +60,7 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/corporateAction"
-      },
-      "uniqueItems": true
+      }
     },
 
     "liquidity": {
@@ -79,38 +78,30 @@
 
   "$defs": {
     "nullablePrice": {
-      "type": [
-        "number",
-        "null"
-      ],
-      "minimum": 0,
-      "description": "Non-negative NGN price, or null when unavailable."
+      "type": ["number", "null"],
+      "minimum": 0
     },
 
     "nullableNonNegativeNumber": {
-      "type": [
-        "number",
-        "null"
-      ],
+      "type": ["number", "null"],
       "minimum": 0
     },
 
     "nullableNonNegativeInteger": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": ["integer", "null"],
       "minimum": 0
     },
 
     "security": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "ticker",
         "exchange",
         "listing_status"
       ],
+
       "properties": {
         "ticker": {
           "type": "string",
@@ -118,19 +109,13 @@
         },
 
         "company_name": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 200
         },
 
         "isin": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "pattern": "^[A-Z]{2}[A-Z0-9]{10}$"
         },
 
@@ -140,10 +125,7 @@
         },
 
         "sector": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "maxLength": 100
         },
 
@@ -154,14 +136,12 @@
             "suspended",
             "delisted",
             "unknown"
-          ]
+          ],
+          "description": "Security listing status applicable on the record trade date."
         },
 
         "security_type": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "enum": [
             "equity",
             "preference_share",
@@ -175,10 +155,12 @@
     "market": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "currency",
         "timezone"
       ],
+
       "properties": {
         "currency": {
           "type": "string",
@@ -200,10 +182,12 @@
     "tradingSession": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "trade_date",
         "session_status"
       ],
+
       "properties": {
         "trade_date": {
           "type": "string",
@@ -225,10 +209,8 @@
         },
 
         "session_reference": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "maxLength": 500
         }
       }
     },
@@ -236,6 +218,7 @@
     "rawPrices": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "open",
         "high",
@@ -243,6 +226,7 @@
         "close",
         "previous_close"
       ],
+
       "properties": {
         "open": {
           "$ref": "#/$defs/nullablePrice"
@@ -274,10 +258,12 @@
     "adjustedPrices": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "adjustment_basis",
         "adjustment_status"
       ],
+
       "properties": {
         "open": {
           "$ref": "#/$defs/nullablePrice"
@@ -315,30 +301,66 @@
         },
 
         "methodology_reference": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "maxLength": 1000
         },
 
         "calculated_at": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "format": "date-time"
+        },
+
+        "source_series_reference": {
+          "type": ["string", "null"],
+          "maxLength": 500
+        },
+
+        "corporate_action_references": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
         }
-      }
+      },
+
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "adjustment_status": {
+                "const": "verified"
+              }
+            },
+            "required": ["adjustment_status"]
+          },
+          "then": {
+            "required": [
+              "open",
+              "high",
+              "low",
+              "close",
+              "methodology_reference",
+              "calculated_at",
+              "source_series_reference"
+            ]
+          }
+        }
+      ]
     },
 
     "volume": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "shares_traded",
         "trades_count",
         "traded_value"
       ],
+
       "properties": {
         "shares_traded": {
           "$ref": "#/$defs/nullableNonNegativeInteger"
@@ -367,16 +389,17 @@
     "corporateAction": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "event_type",
         "verification_status"
       ],
+
       "properties": {
         "event_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200
         },
 
         "event_type": {
@@ -395,18 +418,12 @@
         },
 
         "announcement_date": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "format": "date"
         },
 
         "effective_date": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "format": "date"
         },
 
@@ -421,10 +438,8 @@
         },
 
         "source_reference": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "maxLength": 1000
         }
       }
     },
@@ -432,10 +447,12 @@
     "liquidity": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "classification",
         "classification_status"
       ],
+
       "properties": {
         "classification": {
           "type": "string",
@@ -469,25 +486,54 @@
         },
 
         "measurement_window_sessions": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": ["integer", "null"],
           "minimum": 1
+        },
+
+        "calculation_reference": {
+          "type": ["string", "null"],
+          "maxLength": 500
         }
-      }
+      },
+
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "classification_status": {
+                "const": "calibrated"
+              }
+            },
+            "required": ["classification_status"]
+          },
+          "then": {
+            "required": [
+              "average_daily_volume",
+              "average_daily_traded_value",
+              "measurement_window_sessions",
+              "calculation_reference"
+            ]
+          }
+        }
+      ]
     },
 
     "provenance": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "source_id",
+        "source_url",
         "retrieved_at",
+        "trade_date",
+        "original_record_reference",
         "collection_method",
         "verification_status",
-        "import_id"
+        "import_id",
+        "schema_version"
       ],
+
       "properties": {
         "source_id": {
           "type": "string",
@@ -496,11 +542,10 @@
         },
 
         "source_url": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "uri"
+          "type": "string",
+          "format": "uri",
+          "minLength": 1,
+          "maxLength": 2000
         },
 
         "retrieved_at": {
@@ -509,11 +554,19 @@
         },
 
         "published_at": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "format": "date-time"
+        },
+
+        "trade_date": {
+          "type": "string",
+          "format": "date"
+        },
+
+        "original_record_reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
         },
 
         "collection_method": {
@@ -536,31 +589,30 @@
           ]
         },
 
-        "original_record_reference": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-
         "import_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 200
+        },
+
+        "schema_version": {
+          "type": "string",
+          "const": "4.0.0"
         },
 
         "source_schema_version": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "maxLength": 100
         },
 
         "content_hash_sha256": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "pattern": "^[a-fA-F0-9]{64}$"
+        },
+
+        "source_evidence_reference": {
+          "type": ["string", "null"],
+          "maxLength": 1000
         }
       }
     },
@@ -568,11 +620,13 @@
     "quality": {
       "type": "object",
       "additionalProperties": false,
+
       "required": [
         "status",
         "validation_flags",
         "missing_fields"
       ],
+
       "properties": {
         "status": {
           "type": "string",
@@ -587,6 +641,7 @@
         "validation_flags": {
           "type": "array",
           "uniqueItems": true,
+
           "items": {
             "type": "string",
             "enum": [
@@ -608,7 +663,11 @@
               "timestamp_issue",
               "calendar_unverified",
               "adjustment_unverified",
-              "liquidity_unverified"
+              "liquidity_unverified",
+              "source_verification_expired",
+              "source_not_approved",
+              "rights_not_verified",
+              "integrity_check_failed"
             ]
           }
         },
@@ -616,6 +675,7 @@
         "missing_fields": {
           "type": "array",
           "uniqueItems": true,
+
           "items": {
             "type": "string",
             "enum": [
@@ -637,21 +697,16 @@
         },
 
         "validated_at": {
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "format": "date-time"
         },
 
         "validator_version": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "maxLength": 50
         }
       }
     }
   }
-    }
-    
+        }
+        
