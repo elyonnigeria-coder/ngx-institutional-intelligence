@@ -1,0 +1,395 @@
+
+schema_version: "2.0"
+registry_id: "ngx_market_data_sources"
+
+project:
+  name: "NGX Institutional Intelligence Premium"
+  exchange: "Nigerian Exchange"
+  exchange_code: "NGX"
+  currency: "NGN"
+  timezone: "Africa/Lagos"
+  initial_frequency: "daily"
+  operating_mode: "signals_only"
+
+governance:
+  source_selection:
+    official_sources_first: true
+    secondary_sources_require_approval: true
+    unverified_sources_prohibited_for_production: true
+
+  data_integrity:
+    never_invent_missing_values: true
+    never_silently_modify_raw_data: true
+    preserve_original_source_records: true
+    preserve_retrieval_timestamps: true
+    require_source_provenance: true
+    require_quality_validation: true
+
+  legal:
+    verify_access_terms: true
+    verify_redistribution_rights: true
+    verify_automated_collection_permissions: true
+    unauthorized_scraping_prohibited: true
+    paid_subscription_requires_approval: true
+
+  operational:
+    default_collection_mode: "manual_or_authorized_download"
+    automatic_collection_requires_verification: true
+    source_failure_must_be_logged: true
+    source_changes_require_revalidation: true
+
+classifications:
+  authority:
+    - official
+    - authorized_vendor
+    - secondary
+    - unverified
+
+  access:
+    - public
+    - public_delayed
+    - limited_free
+    - mixed_free_and_paid
+    - paid_on_request
+    - restricted
+    - unknown
+
+  automation:
+    - authorized_api
+    - authorized_download
+    - manual
+    - not_verified
+    - prohibited
+
+  availability:
+    - available
+    - available_on_request
+    - pending_verification
+    - unavailable
+
+  quality:
+    - verified
+    - partially_verified
+    - missing
+    - rejected
+
+sources:
+
+  - id: "ngx_equities_price_list"
+    name: "NGX Equities Price List"
+    provider: "Nigerian Exchange"
+    authority: "official"
+    url: "https://www.ngxgroup.com/exchange/data/equities-price-list/"
+
+    data_type:
+      - equity_market_prices
+      - daily_market_snapshot
+
+    access:
+      classification: "public_delayed"
+      delay_minutes: 30
+      subscription_required: false
+
+    available_fields:
+      - company
+      - previous_close
+      - open
+      - high
+      - low
+      - close
+      - change
+      - trades
+      - volume
+      - traded_value
+      - trade_date
+
+    field_policy:
+      unavailable_values: "null"
+      zero_volume_must_be_preserved: true
+      missing_ohlc_must_not_be_reconstructed: true
+
+    historical_coverage:
+      type: "current_public_market_listing"
+      guaranteed_full_history: false
+
+    collection:
+      mode: "not_verified"
+      frequency: "daily"
+      preferred_capture: "after_market_close"
+      api_available: "not_verified"
+
+    usage:
+      automated_collection: "not_verified"
+      redistribution: "subject_to_ngx_market_data_agreement"
+
+    priority: 1
+    availability: "available"
+    production_approved: false
+
+  - id: "ngx_x_dataportal"
+    name: "NGX X-DataPortal"
+    provider: "Nigerian Exchange"
+    authority: "official"
+    url: "https://www.ngxgroup.com/exchange/data/x-dataportal/"
+
+    data_type:
+      - historical_equity_prices
+      - real_time_market_data
+      - end_of_day_statistics
+      - market_reports
+
+    access:
+      classification: "mixed_free_and_paid"
+      free_historical_days: 7
+      paid_products_available: true
+      real_time_access_requires_subscription: true
+
+    available_fields:
+      - isin
+      - symbol
+      - security_name
+      - market_type
+      - traded_volume
+      - traded_value
+      - number_of_transactions
+      - open
+      - high
+      - low
+      - close
+      - current_price
+
+    collection:
+      mode: "not_verified"
+      api_available: "not_verified"
+      downloadable_reports: true
+
+    usage:
+      automated_collection: "not_verified"
+      redistribution: "subject_to_ngx_market_data_agreement"
+
+    priority: 2
+    availability: "available"
+    production_approved: false
+
+  - id: "ngx_historical_data"
+    name: "NGX Historical Data Service"
+    provider: "Nigerian Exchange"
+    authority: "official"
+    url: "https://ngxgroup.com/exchange/data/historical-data/"
+
+    data_type:
+      - historical_end_of_day_quotes
+      - historical_trading_data
+      - tick_data
+
+    access:
+      classification: "paid_on_request"
+      historical_start_year: 1996
+      tick_data_request_period: "up_to_3_months"
+      free_full_history: false
+
+    available_fields:
+      - historical_quotes
+      - historical_trading_records
+
+    collection:
+      mode: "manual"
+      api_available: "not_verified"
+      request_required: true
+
+    usage:
+      automated_collection: "not_verified"
+      redistribution: "requires_contract_verification"
+
+    priority: 3
+    availability: "available_on_request"
+    production_approved: false
+
+  - id: "ngx_data_library"
+    name: "NGX Data Library"
+    provider: "Nigerian Exchange"
+    authority: "official"
+    url: "https://ngxgroup.com/exchange/data/data-library/"
+
+    data_type:
+      - daily_official_list
+      - daily_market_summary
+      - trading_statistics
+      - indices_reports
+      - market_reports
+      - shares_outstanding
+      - market_capitalization
+
+    access:
+      classification: "public"
+      subscription_required: "varies_by_resource"
+
+    available_fields:
+      - security_symbol
+      - daily_market_statistics
+      - trading_volume
+      - traded_value
+      - market_indices
+      - shares_outstanding
+      - market_capitalization
+
+    collection:
+      mode: "authorized_download"
+      api_available: "not_verified"
+      document_formats: "verify_per_resource"
+
+    usage:
+      automated_collection: "not_verified"
+      redistribution: "verify_per_resource"
+
+    priority: 1
+    availability: "available"
+    production_approved: false
+
+  - id: "ngx_x_compliance"
+    name: "NGX X-Compliance Report"
+    provider: "Nigerian Exchange"
+    authority: "official"
+    url: "https://ngxgroup.com/exchange/trade/investor-protection-education/x-compliance-report/"
+
+    data_type:
+      - regulatory_compliance
+      - financial_disclosures
+      - listing_compliance
+      - corporate_events
+
+    access:
+      classification: "public"
+      subscription_required: false
+
+    available_fields:
+      - released_financials
+      - early_filings
+      - delinquent_filings
+      - listing_rule_breaches
+      - enforcement_actions
+      - free_float_deficiencies
+      - delisting_information
+      - new_listing_applications
+
+    collection:
+      mode: "manual"
+      api_available: "not_verified"
+      publication_frequency: "verify_per_report"
+
+    usage:
+      automated_collection: "not_verified"
+      redistribution: "verify"
+
+    priority: 1
+    availability: "available"
+    production_approved: false
+
+source_selection_rules:
+  price_data:
+    primary_source: "ngx_equities_price_list"
+    secondary_source: "ngx_x_dataportal"
+    historical_source: "ngx_historical_data"
+    reconciliation_source: "ngx_data_library"
+
+  corporate_information:
+    primary_source: "ngx_x_compliance"
+    secondary_source: "ngx_data_library"
+
+  conflict_resolution:
+    preserve_all_original_records: true
+    never_overwrite_without_audit: true
+    require_conflict_flag: true
+    require_manual_review_for_unresolved_conflicts: true
+
+  missing_data:
+    missing_value_representation: null
+    zero_is_not_missing: true
+    previous_close_substitution_prohibited: true
+    synthetic_price_generation_prohibited: true
+    affected_records_must_be_flagged: true
+
+  production_rules:
+    require_verified_source: true
+    require_verified_usage_rights: true
+    require_verified_collection_method: true
+    require_quality_checks: true
+    reject_unapproved_source: true
+
+provenance:
+  required_metadata:
+    - source_id
+    - source_url
+    - retrieval_timestamp_utc
+    - market_trade_date
+    - original_record_reference
+    - collection_method
+    - verification_status
+    - schema_version
+
+  timestamps:
+    storage_timezone: "UTC"
+    market_timezone: "Africa/Lagos"
+    preserve_original_publication_date: true
+
+  audit:
+    record_import_id: true
+    record_source_changes: true
+    record_validation_results: true
+    record_rejected_records: true
+
+source_verification:
+  required_checks:
+    - confirm_official_source_identity
+    - confirm_url_accessibility
+    - confirm_available_fields
+    - confirm_data_frequency
+    - confirm_historical_coverage
+    - confirm_access_conditions
+    - confirm_automated_access_permission
+    - confirm_redistribution_rights
+
+  verification_record:
+    required:
+      - verified_by
+      - verification_date
+      - verification_method
+      - verification_result
+      - evidence_reference
+
+  expiration:
+    revalidation_required_after_days: 90
+    revalidate_immediately_after_source_change: true
+
+initial_implementation:
+  phase: 1
+  objective: "Reliable daily NGX market data collection"
+
+  enabled_sources:
+    - ngx_equities_price_list
+    - ngx_data_library
+    - ngx_x_compliance
+
+  conditional_sources:
+    - ngx_x_dataportal
+    - ngx_historical_data
+
+  collection_frequency: "daily"
+
+  requirements:
+    - preserve_raw_data
+    - normalize_market_records
+    - validate_ohlcv
+    - detect_duplicates
+    - detect_missing_records
+    - record_corporate_actions
+    - generate_quality_report
+    - maintain_source_provenance
+
+  prohibited:
+    - unauthorized_scraping
+    - invented_prices
+    - unverified_api_endpoints
+    - silent_data_replacement
+    - unauthorized_redistribution
+    - automatic_trade_execution
