@@ -19,9 +19,13 @@ concurrency:
 
 jobs:
   configuration-validation:
-    name: Configuration and Python Tests
+    name: NGX Configuration, Data and Security Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
 
     steps:
       - name: Checkout repository
@@ -32,51 +36,78 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Verify Python environment
         run: |
+          set -euo pipefail
           python --version
           python -m pip --version
 
       - name: Upgrade pip
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
 
       - name: Install validation dependencies
         run: |
+          set -euo pipefail
           python -m pip install \
             "PyYAML>=6.0,<7" \
+            "jsonschema[format]>=4.21,<5" \
             "pytest>=8,<9"
+
+      - name: Check dependency consistency
+        run: |
+          set -euo pipefail
+          python -m pip check
 
       - name: Verify required project files
         run: |
+          set -euo pipefail
+
+          test -f requirements.txt
           test -f config/strategy.yaml
           test -f validate_config.py
+          test -f data/sources.yaml
+          test -f data/schemas/market_record.schema.json
           test -d tests
-          echo "Required project files found."
+
+          echo "Required project files verified."
 
       - name: Check Python syntax
         run: |
-          python -m compileall -q validate_config.py tests
+          set -euo pipefail
+          python -m compileall -q validate_config.py data tests
 
       - name: Validate NGX strategy configuration
         run: |
+          set -euo pipefail
           python validate_config.py
 
-      - name: Run automated tests
+      - name: Validate source registry and market schema tests
         run: |
-          python -m pytest tests -q --strict-markers
+          set -euo pipefail
+          python -m pytest tests \
+            -q \
+            -ra \
+            --strict-markers \
+            --strict-config
 
       - name: Generate CI summary
         if: success()
         run: |
+          set -euo pipefail
+
           {
             echo "## NGX Institutional Intelligence"
             echo ""
-            echo "- Configuration validation: PASSED"
-            echo "- Python syntax check: PASSED"
+            echo "- Python syntax validation: PASSED"
+            echo "- Dependency consistency: PASSED"
+            echo "- Strategy configuration validation: PASSED"
             echo "- Automated tests: PASSED"
             echo "- Automated trading: DISABLED"
             echo "- Execution mode: SIGNALS ONLY"
+            echo ""
+            echo "Market data must pass source verification and quality controls before executable signals are eligible."
           } >> "$GITHUB_STEP_SUMMARY"
-          
