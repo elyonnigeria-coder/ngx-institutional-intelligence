@@ -4,9 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import re
 import sys
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -19,8 +18,15 @@ DEFAULT_REGISTRY = ROOT / "data" / "sources.yaml"
 DEFAULT_SCHEMA = ROOT / "data" / "schemas" / "market_record.schema.json"
 
 MAX_INPUT_BYTES = 10 * 1024 * 1024
-VALIDATOR_VERSION = "1.1.0"
+VALIDATOR_VERSION = "1.2.0"
 FUTURE_TIMESTAMP_TOLERANCE = timedelta(minutes=5)
+
+ALLOWED_COLLECTION_METHODS = {
+    "manual",
+    "authorized_download",
+    "authorized_api",
+    "approved_import",
+}
 
 
 class ValidationFailure(Exception):
@@ -41,7 +47,7 @@ def construct_strict_mapping(loader, node, deep=False):
             duplicate = key in mapping
         except TypeError as exc:
             raise ValidationFailure(
-                "YAML mapping contains an invalid non-hashable key"
+                "YAML mapping contains a non-hashable key"
             ) from exc
 
         if duplicate:
@@ -139,9 +145,15 @@ def parse_date(value):
         return None
 
     try:
-        return date.fromisoformat(value)
+        parsed = date.fromisoformat(value)
     except ValueError:
         return None
+
+    # Require canonical ISO date representation.
+    if parsed.isoformat() != value:
+        return None
+
+    return parsed
 
 
 def parse_datetime(value):
@@ -211,7 +223,9 @@ def validate_registry(registry: dict):
         source_id = source.get("id")
 
         if not nonempty_string(source_id):
-            raise ValidationFailure(f"{label}.id must be a non-empty string")
+            raise ValidationFailure(
+                f"{label}.id must be a non-empty string"
+            )
 
         if source_id in indexed:
             raise ValidationFailure(f"Duplicate source id: {source_id}")
@@ -257,6 +271,18 @@ def validate_registry(registry: dict):
                 f"{source_id}: canonical URL host is not allowlisted"
             )
 
+        # Check structural integrity of sections used by eligibility rules.
+        for section in (
+            "access",
+            "collection",
+            "permissions",
+            "verification",
+        ):
+            require_mapping(
+                source.get(section),
+                f"{source_id}.{section}",
+            )
+
         indexed[source_id] = source
 
     return indexed, revalidation_days
@@ -266,11 +292,15 @@ def validate_source_url(record_url, source):
     if not nonempty_string(record_url):
         return False
 
-    parsed = urlparse(record_url)
+    try:
+        parsed = urlparse(record_url)
+        hostname = parsed.hostname
+    except ValueError:
+        return False
 
     if (
         parsed.scheme != "https"
-        or not parsed.hostname
+        or not hostname
         or parsed.username
         or parsed.password
     ):
@@ -282,7 +312,7 @@ def validate_source_url(record_url, source):
         if isinstance(host, str)
     }
 
-    return parsed.hostname.lower().rstrip(".") in allowed_hosts
+    return hostname.lower().rstrip(".") in allowed_hosts
 
 
 def source_production_eligibility(
@@ -293,22 +323,9 @@ def source_production_eligibility(
 ):
     reasons = []
 
-    verification = require_mapping(
-        source.get("verification"),
-        "source.verification",
-    )
-    collection = require_mapping(
-        source.get("collection"),
-        "source.collection",
-    )
-    permissions = require_mapping(
-        source.get("permissions"),
-        "source.permissions",
-    )
-    access = require_mapping(
-        source.get("access"),
-        "source.access",
-    )
+    verification = source["verification"]
+    collection = source["collection"]
+    permissions = source["permissions"]
 
     if verification.get("status") != "verified":
         reasons.append("source_verification_not_verified")
@@ -343,8 +360,13 @@ def source_production_eligibility(
     ):
         reasons.append("verification_evidence_missing")
 
-    if access.get("status") != "approved":
-        reasons.append("source_access_status_not_approved")
+    # access.status is an access classification/status field, not a legal
+    # permission grant. Legal permission is checked below.
+    if permissions.get("access") != "approved":
+        reasons.append("access_permission_not_approved")
+
+    if permissions.get("redistribution") != "approved":
+        reasons.append("redistribution_permission_not_approved")
 
     if collection.get("authorization_status") != "approved":
         reasons.append("collection_authorization_not_approved")
@@ -354,13 +376,7 @@ def source_production_eligibility(
     if not nonempty_string(approved_method):
         reasons.append("approved_collection_method_missing")
     elif approved_method != collection_method:
-        reasons.append("collection_method_mismatch")
-
-    if permissions.get("access") != "approved":
-        reasons.append("access_permission_not_approved")
-
-    if permissions.get("redistribution") != "approved":
-        reasons.append("redistribution_permission_not_approved")
+        reasons.append("collection_method_not_approved_for_source")
 
     if collection_method != "manual":
         if permissions.get("automated_collection") != "approved":
@@ -394,6 +410,11 @@ def validate_business_rules(record, sources):
     if provenance.get("schema_version") != record.get("schema_version"):
         errors.append("provenance_schema_version_mismatch")
 
+    # The registry declares published_at as required metadata.
+    # The schema permits null, so the key must exist but may be null.
+    if "published_at" not in provenance:
+        errors.append("published_at_metadata_missing")
+
     trade_date = parse_date(session.get("trade_date"))
     provenance_date = parse_date(provenance.get("trade_date"))
 
@@ -402,9 +423,9 @@ def validate_business_rules(record, sources):
     elif trade_date != provenance_date:
         errors.append("trade_date_mismatch")
 
-    if trade_date is not None and trade_date > datetime.now(
-        timezone.utc
-    ).date():
+    today = datetime.now(timezone.utc).date()
+
+    if trade_date is not None and trade_date > today:
         errors.append("trade_date_in_future")
 
     retrieved_at = parse_datetime(provenance.get("retrieved_at"))
@@ -429,23 +450,18 @@ def validate_business_rules(record, sources):
 
     collection_method = provenance.get("collection_method")
 
-    if collection_method not in (
-        "manual",
-        "authorized_download",
-        "authorized_api",
-        "approved_import",
-    ):
+    if collection_method not in ALLOWED_COLLECTION_METHODS:
         errors.append("invalid_collection_method")
-    elif source.get("collection", {}).get("approved_method") != collection_method:
-        errors.append("record_collection_method_not_approved")
 
     if security.get("exchange") != "NGX":
         errors.append("wrong_exchange")
 
-    if record.get("market", {}).get("currency") != "NGN":
+    market = record["market"]
+
+    if market.get("currency") != "NGN":
         errors.append("wrong_market_currency")
 
-    if record.get("market", {}).get("timezone") != "Africa/Lagos":
+    if market.get("timezone") != "Africa/Lagos":
         errors.append("wrong_market_timezone")
 
     status = session.get("session_status")
@@ -575,12 +591,26 @@ def validate_record(record, schema, sources, revalidation_days):
             "validator_version": VALIDATOR_VERSION,
         }
 
+    provenance = record["provenance"]
+    source_id = provenance.get("source_id")
+
+    # Unknown source must produce a controlled failure, never a KeyError.
+    if not isinstance(source_id, str) or source_id not in sources:
+        return {
+            "valid": False,
+            "production_eligible": False,
+            "errors": ["unknown_source"],
+            "eligibility_reasons": ["unknown_source"],
+            "validator_version": VALIDATOR_VERSION,
+        }
+
     errors.extend(validate_business_rules(record, sources))
 
-    provenance = record["provenance"]
-    source = sources[provenance["source_id"]]
-    collection_method = provenance["collection_method"]
+    source = sources[source_id]
+    collection_method = provenance.get("collection_method")
 
+    # Research validity and production authorization are separate:
+    # an unapproved method does not erase an otherwise valid observation.
     eligible, reasons = source_production_eligibility(
         source=source,
         collection_method=collection_method,
@@ -722,6 +752,13 @@ def main():
 
     except ValidationFailure as exc:
         print(f"VALIDATION ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    except (OSError, TypeError, ValueError, KeyError) as exc:
+        print(
+            f"VALIDATION ERROR: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
         return 1
 
     except Exception as exc:
