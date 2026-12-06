@@ -1,0 +1,66 @@
+
+name: NGX Institutional Intelligence - CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ngx-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  configuration-validation:
+    name: Configuration and Python Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Verify Python environment
+        run: |
+          python --version
+          python -m pip --version
+
+      - name: Install validation dependencies
+        run: |
+          python -m pip install --disable-pip-version-check \
+            "PyYAML>=6.0,<7" \
+            "pytest>=8,<9"
+
+      - name: Check Python syntax
+        run: |
+          python -m compileall -q validate_config.py tests
+
+      - name: Validate NGX strategy configuration
+        run: |
+          python validate_config.py
+
+      - name: Run automated tests
+        run: |
+          python -m pytest -q --strict-markers
+
+      - name: Report validation result
+        if: success()
+        run: |
+          echo "NGX configuration validation: PASSED"
+          echo "Python tests: PASSED"
+          echo "Automated trading: DISABLED"
+          
